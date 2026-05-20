@@ -1,0 +1,19 @@
+# Streamlit Cloud 배포용 — multiusers.py
+# Main file: 7.MultiService/code/multiusers.py
+# Secrets: SUPABASE_URL, SUPABASE_ANON_KEY, OPENAI_API_KEY
+
+streamlit>=1.36.0
+python-dotenv>=1.0.1
+bcrypt>=4.1.0
+
+supabase>=2.4.0
+httpx>=0.27.0
+
+openai>=1.40.0
+langchain>=0.3.0
+langchain-core>=0.3.0
+langchain-community>=0.3.0
+langchain-openai>=0.2.0
+langchain-text-splitters>=0.3.0
+
+pypdf>=4.0.0
