@@ -27,14 +27,57 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from supabase import Client, create_client
 
 # ---------------------------------------------------------------------------
-# Paths & environment (repo root = AI-Education)
+# Paths & environment
 # ---------------------------------------------------------------------------
-REPO_ROOT = Path(__file__).resolve().parents[2]
+def _resolve_repo_root() -> Path:
+    """Resolve project root for .env / logo (monorepo or Streamlit Cloud repo root).
+
+    Returns:
+        Path: Directory containing ``.env`` or ``logo.png`` if found, else script dir.
+    """
+    script_dir = Path(__file__).resolve().parent
+    if script_dir.name == "code" and len(script_dir.parents) >= 2:
+        monorepo_root = script_dir.parents[2]
+        if (monorepo_root / ".env").is_file() or (monorepo_root / "logo.png").is_file():
+            return monorepo_root
+    for base in (script_dir, *script_dir.parents[:2]):
+        if (base / ".env").is_file() or (base / "logo.png").is_file():
+            return base
+    return script_dir
+
+
+def _resolve_log_dir() -> Path | None:
+    """Pick a writable log directory (Streamlit Cloud FS is read-only under /mount).
+
+    Returns:
+        Path | None: Writable log directory, or None to use console logging only.
+    """
+    script_dir = Path(__file__).resolve().parent
+    candidates = [
+        script_dir / "logs",
+        _resolve_repo_root() / "logs",
+        Path(tempfile.gettempdir()) / "multiusers_logs",
+    ]
+    for directory in candidates:
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            probe = directory / ".write_probe"
+            probe.write_text("", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            return directory
+        except OSError:
+            continue
+    return None
+
+
+REPO_ROOT = _resolve_repo_root()
 ENV_PATH = REPO_ROOT / ".env"
 LOGO_PATH = REPO_ROOT / "logo.png"
-LOG_DIR = REPO_ROOT / "logs"
 
-load_dotenv(dotenv_path=ENV_PATH)
+if ENV_PATH.is_file():
+    load_dotenv(dotenv_path=ENV_PATH)
+else:
+    load_dotenv()
 
 CONFIG_KEYS = ("OPENAI_API_KEY", "SUPABASE_URL", "SUPABASE_ANON_KEY")
 
@@ -46,24 +89,32 @@ CONFIG_KEYS = ("OPENAI_API_KEY", "SUPABASE_URL", "SUPABASE_ANON_KEY")
 def _setup_logging() -> logging.Logger:
     """Configure application logging to file and console (WARNING and above).
 
+    On Streamlit Cloud the source tree is read-only; file logging falls back to
+    ``/tmp`` or is skipped if no writable directory is available.
+
     Returns:
         logging.Logger: Logger for this app.
     """
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    log_name = f"multiusers_{datetime.now().strftime('%Y%m%d')}.log"
-    log_path = LOG_DIR / log_name
-
     root = logging.getLogger()
     if not root.handlers:
         fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-        fh = logging.FileHandler(log_path, encoding="utf-8")
-        fh.setLevel(logging.WARNING)
-        fh.setFormatter(fmt)
         ch = logging.StreamHandler()
         ch.setLevel(logging.WARNING)
         ch.setFormatter(fmt)
-        root.addHandler(fh)
         root.addHandler(ch)
+
+        log_dir = _resolve_log_dir()
+        if log_dir is not None:
+            log_name = f"multiusers_{datetime.now().strftime('%Y%m%d')}.log"
+            log_path = log_dir / log_name
+            try:
+                fh = logging.FileHandler(log_path, encoding="utf-8")
+                fh.setLevel(logging.WARNING)
+                fh.setFormatter(fmt)
+                root.addHandler(fh)
+            except OSError:
+                pass
+
     root.setLevel(logging.WARNING)
     for name in ("httpx", "httpcore", "urllib3", "openai", "langchain", "langchain_openai"):
         logging.getLogger(name).setLevel(logging.WARNING)
